@@ -1,0 +1,27 @@
+name: Publish bank quote
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: '3-59/5 * * * *'
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency: quote
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    environment: github-pages
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          python3 fetch.py
+          mkdir public
+          cp index.html rate.json public/
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+      - uses: actions/deploy-pages@v4
