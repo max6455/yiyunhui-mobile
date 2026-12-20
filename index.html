@@ -6,7 +6,7 @@ header button{background:#087565}#share{font-size:14px}#tip{color:#006859}input{
 </style><main>
 <header><div><h1>壹云汇操作台</h1><small id="clock"></small></div><button id="share">复制链接</button></header><div id="tip" role="status"></div>
 <section><label>兑换金额 · 宽扎 AOA<br><input id="amt" inputmode="decimal" value="10000"></label>
-<div><small>中国银行 · 美元现汇买入价</small><div><b id="quote">—</b> CNY / USD</div><small id="pub"></small><br><small id="status" role=status></small></div><button id="refresh">↻ 更新牌价</button><details style="width:100%"><summary>手动校准中行牌价</summary><small>填入中行官网每 100 美元的现汇买入价，系统自动除以 100。清空恢复自动。</small><input id="manual" inputmode="decimal" placeholder="例如 669.50"></details></section>
+<div><small>中国银行 · 美元现汇买入价</small><div><b id="quote">—</b> CNY / USD</div><small id="pub"></small><br><small id="status" role=status></small></div><button id="refresh">↻ 更新牌价</button><details style="width:100%"><summary>手动校准中行牌价</summary><small>填入中行官网每 100 美元的现汇买入价，系统自动除以 100。清空恢复自动。</small><input id="manual" inputmode="decimal" placeholder="例如 669.50"></details></section><div role="alert" id="alert" hidden style="padding:12px 15px;background:#fff0da;color:#8c3006;border:1px solid #ecac6a;border-radius:12px;margin-top:10px;font-weight:600"></div>
 <div class="grid" id="cards"></div>
 <article id="summary" aria-live="polite"><div class="row"><b id="result"></b><span>壹云汇盈亏平衡汇率　<b id="limit">—</b></span></div><p id="note"></p></article>
 <footer>计划每 5 分钟采集，可能延迟。请核对 <a target="_blank" rel="noopener" href="https://www.boc.cn/sourcedb/whpj/">中国银行外汇牌价 ↗</a> · 输入仅保存在本机浏览器 · 未计手续费，实际结汇以银行成交价为准。</footer>
@@ -17,23 +17,49 @@ function tick(){el('clock').textContent='北京时间  '+now()} tick();setInterv
 el('cards').innerHTML=['民间渠道','壹云汇'].map((name,i)=>`<article id="c${i}"><h2>${name}</h2><label>每美元兑换宽扎<input id="r${i}" inputmode="decimal" value="${i?1309:1150}"></label><div class="row">折合美元<b id="u${i}"></b></div><div class="row">${i?'中行现汇买入价<b id="bank">—</b>':'固定汇率<b>6.1</b>'}</div><hr><small>预计到账人民币</small><div><strong id="v${i}"></strong></div></article>`).join('');
 function get(k){try{return JSON.parse(localStorage.getItem(k))}catch{}}
 function put(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}}
-let q=get('quote')||{"rate": 6.695, "date": "2026/12/20 10:30:00", "checked": 1797776526},inputs=['amt','r0','r1'].map(el);
+let failed=false,q=get('quote'),inputs=['amt','r0','r1'].map(el);
 function number(s){s=s.trim();return /^(?:[0-9]+[.]?[0-9]*|[.][0-9]+)$/.test(s)&&+s>0&&+s<=1e15?+s:NaN}
 inputs.forEach(x=>{x.value=get(x.id)||x.value;x.oninput=()=>{if(number(x.value))put(x.id,x.value);calc()}});
+function warning(){
+ if(el('manual').value)return number(el('manual').value)?'手动校准中，清空手填牌价即可恢复自动报价。':'手填牌价无效，请填入正数或清空。';
+ if(!q)return failed?'无法取得牌价，请手动校准。':'';
+ let now=Date.now()/1000;
+ let issues=[];
+ if(failed)issues.push('联网更新失败');
+ if(!q.checked||now-q.checked>1200)issues.push('已超过 20 分钟未采集到新数据');
+ if(!q.issued||now-q.issued>86400)issues.push('银行报价超过 24 小时或发布时间未核实');
+ return issues.length?issues.join(' · ')+'。仅供参考，请核对中行牌价或手动校准。':'';
+}
 function calc(){
+let w=warning();el('alert').hidden=!w;el('alert').textContent=w;
+
 let [a,m,y]=inputs.map(x=>number(x.value)),r=el('manual').value?number(el('manual').value)/100:q?.rate,t=m*r/6.1,v=[a/m*6.1,a/y*r],d=v[1]-v[0],ok=Number.isFinite(d),tie=Math.abs(d)<1e-8;
 el('quote').textContent=el('bank').textContent=r?fmt(r,4):'—';
 el('pub').textContent=el('manual').value?'手动输入 · 每 100 美元折算':q?'中行发布 '+q.date:'尚无银行报价';
 [m,y].forEach((x,i)=>{el('u'+i).textContent=a&&x?'$ '+fmt(a/x,4):'—';el('v'+i).textContent=Number.isFinite(v[i])?'¥ '+fmt(v[i]):'—';el('c'+i).classList.toggle('win',ok&&!tie&&i===Number(d>0))});
 el('limit').textContent=t?fmt(t,4):'—';
 el('result').textContent=!a||!m||!y?'金额和汇率请填写正数':!ok?'等待中行报价':tie?'两渠道到账相同':(d>0?'壹云汇':'民间渠道')+'多得 '+(Math.abs(d)<.005?'不足 0.01':fmt(Math.abs(d)))+' 元（约 '+fmt(Math.abs(d)/v[0]*100)+'%）';
-el('note').textContent=t?'壹云汇报价低于临界值时选壹云汇，高于时选民间。差额比例以民间到账金额为基准。':'盈亏平衡汇率 = 民间宽扎报价 × 中行现汇买入价 ÷ 6.1';
+if(w&&ok&&!el('manual').value)el('result').textContent='旧价试算 · '+el('result').textContent;
+el('note').textContent=w&&!el('manual').value?'请核对报价后再选择渠道。':t?'壹云汇报价低于临界值时选壹云汇，高于时选民间。差额比例以民间到账金额为基准。':'盈亏平衡汇率 = 民间宽扎报价 × 中行现汇买入价 ÷ 6.1';
 }
 async function update(){
-let b=el('refresh'),s=el('status');if(b.disabled)return;b.disabled=true;s.textContent='查询中…';s.className='warn';
-try{let data=await (await fetch('./rate.json?minute='+Math.floor(Date.now()/60000),{cache:'no-store',signal:typeof AbortSignal.timeout==="function"?AbortSignal.timeout(12000):undefined})).json();if(!data.rate)throw Error();q=data;put('quote',q);let old=Date.now()/1000-data.checked>1200;s.textContent=(old?'更新延迟 · ':'')+'采集于 '+new Date(data.checked*1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false});s.className=old?'warn':''}
-catch{s.textContent=q?'更新失败 · 使用上次牌价':'查询失败 · 请联网重试'}
-finally{b.disabled=false;calc()}}
+ const b=el('refresh'),s=el('status');if(b.disabled)return;b.disabled=true;
+ try{
+ for(let i=0;i<2;i++){
+ const ac=new AbortController(),timer=setTimeout(()=>ac.abort(),10000);
+ try{
+ const res=await fetch('./rate.json?t='+Date.now(),{cache:'no-store',signal:ac.signal});
+ const data=await res.json();
+ if(!res.ok||!(data.rate>1&&data.rate<20&&Number.isFinite(data.checked)&&data.checked<=Date.now()/1000+300&&data.date)||q&&(q.checked>data.checked||q.issued>data.issued))throw Error();
+ q=data;put('quote',q);failed=false;break;
+ }catch{failed=true;if(!i)await new Promise(resolve=>setTimeout(resolve,1500))}
+ finally{clearTimeout(timer)}
+ }
+ }finally{
+ s.textContent=q?'采集于 '+new Date(q.checked*1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}):'暂无自动报价';
+ s.className=warning()?'warn':'';b.disabled=false;calc()
+ }}
+setInterval(calc,30000);
 el('manual').oninput=()=>{el('status').hidden=!!el('manual').value;calc()};calc();el('refresh').onclick=update;update();setInterval(update,60000);window.ononline=update;
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)update()});
 el('share').onclick=async()=>{let link=location.origin+location.pathname;try{await navigator.clipboard.writeText(link);el('tip').textContent='链接已复制，可粘贴到微信发送。'}catch{prompt('长按复制网址，或点击微信右上角「…」转发',link)}};
